@@ -35,8 +35,39 @@
 
     html, body { height: 100%; background: var(--bg); color: var(--text); font-family: 'Inter', system-ui, sans-serif; font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 
-    .screen { display: none; height: 100vh; overflow-y: auto; }
+    .screen { display: none; height: 100vh; overflow-y: auto; position: relative; z-index: 1; }
     .screen.active { display: flex; }
+
+    /* ---------- LAVA LAMP BACKGROUND ---------- */
+    #bubble-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      pointer-events: none;
+      background: var(--bg);
+    }
+    .bubble {
+      position: absolute;
+      bottom: -20%;
+      left: 0;
+      border-radius: 50%;
+      opacity: 0;
+      animation-name: bubble-rise;
+      animation-timing-function: ease-in-out;
+      animation-iteration-count: infinite;
+      will-change: transform, opacity;
+    }
+    @keyframes bubble-rise {
+      0%   { transform: translate(0, 0) scale(0.85); opacity: 0; }
+      8%   { opacity: 0.7; }
+      50%  { transform: translate(var(--drift), -55vh) scale(1.05); }
+      92%  { opacity: 0.55; }
+      100% { transform: translate(calc(var(--drift) * -0.5), -125vh) scale(0.8); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bubble { animation: none; opacity: 0.25; }
+    }
 
     /* ---------- UPLOAD ---------- */
     #upload-screen { flex-direction: column; align-items: center; justify-content: center; gap: 2rem; padding: 2rem; text-align: center; }
@@ -136,6 +167,8 @@
   </style>
 </head>
 <body>
+
+<div id="bubble-bg" aria-hidden="true"></div>
 
 <!-- UPLOAD SCREEN -->
 <div id="upload-screen" class="screen active">
@@ -611,6 +644,60 @@
       show('upload');
     });
 
+  })();
+</script>
+
+<script>
+  (function() {
+    const BUBBLE_COLORS = [
+      '124,106,247',   // accent purple
+      '179,168,255',   // accent-hi lilac
+      '91,155,213',    // blue
+      '71,230,255',    // pertinence cyan
+      '202,122,255',   // spice purple
+      '232,168,56',    // amber (sparingly)
+    ];
+
+    function initBubbles() {
+      const container = document.getElementById('bubble-bg');
+      if (!container) return;
+      container.innerHTML = '';
+
+      const isSmall = window.innerWidth < 640;
+      const count = isSmall ? 11 : 18;
+
+      for (let i = 0; i < count; i++) {
+        const el = document.createElement('div');
+        el.className = 'bubble';
+
+        const size = 16 + Math.random() * (isSmall ? 70 : 120);
+        const left = Math.random() * 100;
+        const duration = 18 + Math.random() * 24;
+        const delay = -Math.random() * duration; // stagger so bubbles don't all start at once
+        const drift = Math.round(Math.random() * 160 - 80);
+        const color = BUBBLE_COLORS[Math.floor(Math.random() * BUBBLE_COLORS.length)];
+        const blur = size > 80 ? 5 : size > 45 ? 3 : 1.2;
+
+        el.style.left = left + '%';
+        el.style.width = size + 'px';
+        el.style.height = size + 'px';
+        el.style.setProperty('--drift', drift + 'px');
+        el.style.animationDuration = duration + 's';
+        el.style.animationDelay = delay + 's';
+        el.style.filter = `blur(${blur}px)`;
+        el.style.background = `radial-gradient(circle at 35% 30%, rgba(${color},0.6), rgba(${color},0.15) 60%, rgba(${color},0) 76%)`;
+
+        container.appendChild(el);
+      }
+    }
+
+    initBubbles();
+
+    let resizeTimer;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(initBubbles, 300);
+    });
   })();
 </script>
 </body>
