@@ -83,6 +83,8 @@
     /* ---------- BUTTONS ---------- */
     .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.7rem 1.6rem; border: none; border-radius: var(--radius-btn); font-family: inherit; font-size: 0.9rem; font-weight: 500; cursor: pointer; transition: all 0.15s; background: var(--surface); color: var(--dim); border: 1px solid var(--border); }
     .btn:active { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn:disabled:active { transform: none; }
     .btn-primary { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
     .btn-primary:hover { opacity: 0.9; background: var(--accent); }
     .btn-ghost { background: transparent; border-color: var(--border); color: var(--dim); }
@@ -148,6 +150,9 @@
 
     .keyboard-hint { font-size: 0.72rem; color: var(--muted); text-align: center; padding: 0.6rem 1.5rem 1rem; flex-shrink: 0; background: var(--bg); border-top: 1px solid var(--border); }
 
+    .undo-toast { position: fixed; bottom: 1.2rem; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--surface); border: 1px solid var(--border); color: var(--text); font-size: 0.8rem; padding: 0.5rem 1rem; border-radius: 20px; opacity: 0; pointer-events: none; transition: opacity 0.2s ease, transform 0.2s ease; z-index: 10; box-shadow: 0 8px 20px rgba(0,0,0,0.4); }
+    .undo-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
     /* ---------- DONE SCREEN ---------- */
     #done-screen { flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem; padding: 2rem; text-align: center; }
     .done-icon { font-size: 3.2rem; }
@@ -211,11 +216,13 @@
       <span class="mini-stat">📈 <span id="edit-global-pct">0%</span> done</span>
     </span>
     <div class="edit-topbar-actions">
+      <button class="btn btn-ghost" id="undo-btn" title="Undo last answer (Backspace)">⌫ Undo</button>
       <button class="btn btn-ghost" id="exit-btn">💾 Save & exit</button>
     </div>
   </div>
   <div class="card-area" id="card-area"></div>
   <div class="keyboard-hint" id="kb-hint"></div>
+  <div class="undo-toast" id="undo-toast">↩ Undone</div>
 </div>
 
 <!-- DONE SCREEN -->
@@ -228,6 +235,7 @@
     <div class="done-stat-item"><div class="val blue" id="done-pct">100%</div><div class="lbl">complete</div></div>
   </div>
   <p class="done-sub">Your updated file is ready. Export or start over.</p>
+  <button class="btn btn-ghost" id="undo-btn-done" title="Undo last answer">⌫ Undo last</button>
   <button class="btn btn-success" id="export-btn-done">⬇ Export .js file</button>
   <button class="btn btn-ghost" id="restart-btn">🔄 Load another file</button>
 </div>
@@ -279,6 +287,7 @@
       queuePos: 0,
       typed: '',
       fileName: 'data.js',
+      history: [],           // [{ entryIdx, key, hadValue, prevValue }]
     };
 
     // ----- DOM ELEMENTS -----
@@ -323,6 +332,7 @@
       });
       state.queue = q;
       state.queuePos = 0;
+      state.history = [];
     }
 
     // ----- RENDER HELPERS -----
@@ -345,6 +355,8 @@
       document.getElementById('done-total').textContent = state.entries.length;
       document.getElementById('done-fields').textContent = totalFieldsPossible() - countMissingFields();
       document.getElementById('done-pct').textContent = globalCompletionPercent() + '%';
+      const undoDoneBtn = document.getElementById('undo-btn-done');
+      if (undoDoneBtn) undoDoneBtn.disabled = state.history.length === 0;
     }
 
     // ----- FILE HANDLING -----
@@ -450,11 +462,56 @@
       URL.revokeObjectURL(url);
     }
 
+    // ----- UNDO -----
+    let undoToastTimer = null;
+    function flashUndoToast() {
+      const toast = document.getElementById('undo-toast');
+      if (!toast) return;
+      toast.classList.add('show');
+      clearTimeout(undoToastTimer);
+      undoToastTimer = setTimeout(() => toast.classList.remove('show'), 900);
+    }
+
+    function pushHistory(entryIdx, key) {
+      const obj = state.entries[entryIdx].obj;
+      state.history.push({
+        entryIdx,
+        key,
+        hadValue: key in obj && obj[key] !== null && obj[key] !== undefined && obj[key] !== '',
+        prevValue: obj[key],
+      });
+    }
+
+    function canUndo() {
+      return state.history.length > 0;
+    }
+
+    function undo() {
+      if (!canUndo()) return;
+      const last = state.history.pop();
+      const obj = state.entries[last.entryIdx].obj;
+      if (last.hadValue) obj[last.key] = last.prevValue;
+      else delete obj[last.key];
+
+      state.queuePos = Math.max(0, state.queuePos - 1);
+      state.typed = '';
+
+      flashUndoToast();
+
+      if (!screens.edit.classList.contains('active')) {
+        show('edit');
+      }
+      renderCard();
+    }
+
     // ----- CARD RENDERING (EDIT) -----
     function renderCard() {
       const area = document.getElementById('card-area');
       const hint = document.getElementById('kb-hint');
       state.typed = '';
+
+      const undoBtn = document.getElementById('undo-btn');
+      if (undoBtn) undoBtn.disabled = !canUndo();
 
       if (state.queuePos >= state.queue.length) {
         updateDoneStats();
@@ -476,6 +533,7 @@
         .map(t => `<span class="meta-tag">${esc(t)}</span>`).join('');
 
       let inputHTML = '';
+      const undoHintTxt = canUndo() ? ' <kbd>Backspace</kbd> (on empty) undoes the previous answer.' : '';
 
       if (meta.type === 'time') {
         inputHTML = `
@@ -489,7 +547,7 @@
                 </div>`).join('')}
             </div>
           </div>`;
-        hint.innerHTML = 'Press <kbd>0</kbd>–<kbd>3</kbd> or click an option.';
+        hint.innerHTML = 'Press <kbd>0</kbd>–<kbd>3</kbd> or click an option.' + (canUndo() ? ' <kbd>Backspace</kbd> undoes the previous answer.' : '');
       } else if (meta.type === 'pertinence') {
         inputHTML = `
           <div class="key-prompt">
@@ -497,7 +555,7 @@
             <div class="typed-value" id="typed-display">_</div>
             <div class="range-hint"><kbd>−</kbd> = −1 &nbsp;|&nbsp; <kbd>0</kbd>–<kbd>5</kbd></div>
           </div>`;
-        hint.innerHTML = 'Press <kbd>−</kbd> for −1, <kbd>0</kbd>–<kbd>5</kbd> to commit. <kbd>Backspace</kbd> clears.';
+        hint.innerHTML = 'Press <kbd>−</kbd> for −1, <kbd>0</kbd>–<kbd>5</kbd> to commit.' + undoHintTxt;
       } else if (meta.type === 'boldness') {
         inputHTML = `
           <div class="key-prompt">
@@ -505,7 +563,7 @@
             <div class="typed-value" id="typed-display">_</div>
             <div class="range-hint"><kbd>0</kbd>–<kbd>5</kbd></div>
           </div>`;
-        hint.innerHTML = 'Press <kbd>0</kbd>–<kbd>5</kbd> to commit. <kbd>Backspace</kbd> clears.';
+        hint.innerHTML = 'Press <kbd>0</kbd>–<kbd>5</kbd> to commit.' + undoHintTxt;
       } else {
         inputHTML = `
           <div class="key-prompt">
@@ -513,7 +571,7 @@
             <div class="typed-value" id="typed-display">_</div>
             <div class="range-hint">${meta.min ?? 0} – ${meta.max ?? 9}</div>
           </div>`;
-        hint.innerHTML = 'Press digit to commit. <kbd>Backspace</kbd> clears.';
+        hint.innerHTML = 'Press digit to commit.' + undoHintTxt;
       }
 
       area.innerHTML = `
@@ -533,6 +591,7 @@
     function commitTime(num) {
       if (num < 0 || num > 3) return;
       const { entryIdx, key } = state.queue[state.queuePos];
+      pushHistory(entryIdx, key);
       state.entries[entryIdx].obj[key] = TIME_MAP[num];
       advance();
     }
@@ -542,6 +601,7 @@
       const meta = KEY_META[key] || { min: 0, max: 9 };
       const n = parseInt(val);
       if (isNaN(n) || n < (meta.min ?? 0) || n > (meta.max ?? 9)) return;
+      pushHistory(entryIdx, key);
       state.entries[entryIdx].obj[key] = n;
       advance();
     }
@@ -558,7 +618,17 @@
 
     // ----- GLOBAL KEYBOARD -----
     document.addEventListener('keydown', e => {
-      if (!screens.edit.classList.contains('active')) return;
+      const editActive = screens.edit.classList.contains('active');
+      const doneActive = screens.done.classList.contains('active');
+
+      // Backspace on the done screen (nothing left to type) also undoes.
+      if (doneActive && e.key === 'Backspace') {
+        e.preventDefault();
+        undo();
+        return;
+      }
+
+      if (!editActive) return;
       if (state.queuePos >= state.queue.length) return;
 
       const { key } = state.queue[state.queuePos];
@@ -573,6 +643,9 @@
               el.classList.toggle('selected', parseInt(el.dataset.num) === n));
             setTimeout(() => commitTime(n), 140);
           }
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          undo();
         }
       } else if (meta.type === 'pertinence') {
         if (e.key === '-' || e.key === 'Subtract') {
@@ -590,7 +663,16 @@
             setTimeout(() => { if (state.typed === digit) commitNumber(state.typed); }, 100);
           }
         }
-        if (e.key === 'Backspace') { state.typed = ''; const d = document.getElementById('typed-display'); if (d) d.textContent = '_'; }
+        if (e.key === 'Backspace') {
+          if (state.typed !== '') {
+            state.typed = '';
+            const d = document.getElementById('typed-display');
+            if (d) d.textContent = '_';
+          } else {
+            e.preventDefault();
+            undo();
+          }
+        }
         if (e.key === 'Enter' && state.typed !== '') commitNumber(state.typed);
       } else if (meta.type === 'boldness') {
         if (digit !== null) {
@@ -602,7 +684,16 @@
             setTimeout(() => { if (state.typed === digit) commitNumber(state.typed); }, 100);
           }
         }
-        if (e.key === 'Backspace') { state.typed = ''; const d = document.getElementById('typed-display'); if (d) d.textContent = '_'; }
+        if (e.key === 'Backspace') {
+          if (state.typed !== '') {
+            state.typed = '';
+            const d = document.getElementById('typed-display');
+            if (d) d.textContent = '_';
+          } else {
+            e.preventDefault();
+            undo();
+          }
+        }
         if (e.key === 'Enter' && state.typed !== '') commitNumber(state.typed);
       } else {
         if (digit !== null) {
@@ -611,7 +702,16 @@
           if (d) d.textContent = state.typed;
           setTimeout(() => { if (state.typed === digit) commitNumber(state.typed); }, 100);
         }
-        if (e.key === 'Backspace') { state.typed = ''; const d = document.getElementById('typed-display'); if (d) d.textContent = '_'; }
+        if (e.key === 'Backspace') {
+          if (state.typed !== '') {
+            state.typed = '';
+            const d = document.getElementById('typed-display');
+            if (d) d.textContent = '_';
+          } else {
+            e.preventDefault();
+            undo();
+          }
+        }
         if (e.key === 'Enter' && state.typed !== '') commitNumber(state.typed);
       }
     });
@@ -631,6 +731,9 @@
     document.getElementById('export-btn-summary').addEventListener('click', exportJS);
     document.getElementById('export-btn-done').addEventListener('click', exportJS);
 
+    document.getElementById('undo-btn').addEventListener('click', undo);
+    document.getElementById('undo-btn-done').addEventListener('click', undo);
+
     document.getElementById('exit-btn').addEventListener('click', () => {
       exportJS();
       buildQueue();
@@ -639,7 +742,7 @@
     });
 
     document.getElementById('restart-btn').addEventListener('click', () => {
-      state = { rawSource: '', varName: 'DATA', entries: [], queue: [], queuePos: 0, typed: '', fileName: 'data.js' };
+      state = { rawSource: '', varName: 'DATA', entries: [], queue: [], queuePos: 0, typed: '', fileName: 'data.js', history: [] };
       fileInput.value = '';
       show('upload');
     });
